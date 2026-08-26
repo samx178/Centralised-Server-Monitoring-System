@@ -1,0 +1,98 @@
+// Grafana Alloy Configuration for Application EC2 Servers
+// Forwards stdout/stderr logs from all local Docker containers to Central Loki Server.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "docker_containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/?(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_application", "__meta_docker_container_name"]
+    regex         = "(?:([^;]+);.*|/?(.*))"
+    target_label  = "application"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_service", "__meta_docker_container_label_com_docker_compose_service", "__meta_docker_container_name"]
+    regex         = "(?:([^;]+);.*|/?(.*))"
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_environment"]
+    target_label  = "environment"
+  }
+
+  rule {
+    source_labels = ["environment"]
+    regex         = "^$"
+    replacement   = "production"
+    target_label  = "environment"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_role"]
+    target_label  = "role"
+  }
+
+  rule {
+    source_labels = ["role"]
+    regex         = "^$"
+    replacement   = "backend"
+    target_label  = "role"
+  }
+
+  rule {
+    target_label  = "instance"
+    replacement   = sys.env("EC2_INSTANCE_ID")
+  }
+
+  rule {
+    source_labels = ["instance"]
+    regex         = "^$"
+    replacement   = "ec2-app-host"
+    target_label  = "instance"
+  }
+}
+
+loki.source.docker "docker_logs" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.docker_containers.output
+  forward_to    = [loki.process.log_processing.receiver]
+}
+
+loki.process "log_processing" {
+  forward_to = [loki.write.central_loki.receiver]
+
+  stage.regex {
+    expression = "(?i)(?P<detected_level>FATAL|ERROR|WARN|WARNING|INFO|DEBUG|TRACE)"
+  }
+
+  stage.template {
+    source   = "level"
+    template = "{{ if .detected_level }}{{ .detected_level | toLower }}{{ else }}info{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+}
+
+loki.write "central_loki" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+    min_backoff_period = "500ms"
+    max_backoff_period = "5s"
+    max_retries = 10
+  }
+}

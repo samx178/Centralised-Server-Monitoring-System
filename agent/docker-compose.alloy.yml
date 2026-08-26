@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  alloy-agent:
+    image: grafana/alloy:v1.1.0
+    container_name: app_alloy_agent
+    restart: always
+    user: root
+    environment:
+      # URL of the Central Loki Server (Private IP / DNS)
+      - LOKI_URL=${LOKI_URL:-http://10.0.1.50:3100/loki/api/v1/push}
+      # Dynamic or configured EC2 Instance Identifier
+      - EC2_INSTANCE_ID=${EC2_INSTANCE_ID:-ec2-app-server-1}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    ports:
+      - "12345:12345"

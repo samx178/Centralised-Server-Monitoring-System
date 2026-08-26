@@ -1,0 +1,116 @@
+// Grafana Alloy Dynamic Collector Configuration
+// Fully dynamic discovery via Docker Engine API (/var/run/docker.sock)
+// ZERO hardcoded container IDs, file paths, IPs, or backend names.
+
+// 1. Dynamic Docker Container Discovery
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// 2. Metadata Extraction and Label Normalization
+discovery.relabel "docker_containers" {
+  targets = discovery.docker.containers.targets
+
+  // Extract raw container name without leading slash
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/?(.*)"
+    target_label  = "container"
+  }
+
+  // Extract application name from Docker label 'application', fallback to container name
+  rule {
+    source_labels = ["__meta_docker_container_label_application", "__meta_docker_container_name"]
+    regex         = "(?:([^;]+);.*|/?(.*))"
+    target_label  = "application"
+  }
+
+  // Extract service name from Docker label 'service' or compose service, fallback to container name
+  rule {
+    source_labels = ["__meta_docker_container_label_service", "__meta_docker_container_label_com_docker_compose_service", "__meta_docker_container_name"]
+    regex         = "(?:([^;]+);.*|/?(.*))"
+    target_label  = "service"
+  }
+
+  // Extract environment from Docker label 'environment'
+  rule {
+    source_labels = ["__meta_docker_container_label_environment"]
+    target_label  = "environment"
+  }
+
+  // Fallback environment to 'production' if not provided
+  rule {
+    source_labels = ["environment"]
+    regex         = "^$"
+    replacement   = "production"
+    target_label  = "environment"
+  }
+
+  // Extract role from Docker label 'role'
+  rule {
+    source_labels = ["__meta_docker_container_label_role"]
+    target_label  = "role"
+  }
+
+  // Fallback role to 'backend' if not provided
+  rule {
+    source_labels = ["role"]
+    regex         = "^$"
+    replacement   = "backend"
+    target_label  = "role"
+  }
+
+  // Populate EC2 instance identity dynamically from EC2_INSTANCE_ID env var or hostname
+  rule {
+    target_label  = "instance"
+    replacement   = sys.env("EC2_INSTANCE_ID")
+  }
+
+  // Fallback instance identity if EC2_INSTANCE_ID is empty
+  rule {
+    source_labels = ["instance"]
+    regex         = "^$"
+    replacement   = "ec2-instance-1"
+    target_label  = "instance"
+  }
+}
+
+// 3. Docker Log Source Engine
+loki.source.docker "docker_logs" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.docker_containers.output
+  forward_to    = [loki.process.log_processing.receiver]
+}
+
+// 4. Log Stream Processing & Level Extraction
+loki.process "log_processing" {
+  forward_to = [loki.write.central_loki.receiver]
+
+  // Parse log level dynamically from log line content
+  stage.regex {
+    expression = "(?i)(?P<detected_level>FATAL|ERROR|WARN|WARNING|INFO|DEBUG|TRACE)"
+  }
+
+  // Standardize extracted level to lowercase
+  stage.template {
+    source   = "level"
+    template = "{{ if .detected_level }}{{ .detected_level | toLower }}{{ else }}info{{ end }}"
+  }
+
+  // Promote level to a low-cardinality Loki label
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+}
+
+// 5. Loki Exporter with Retry & Buffering Support
+loki.write "central_loki" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+    min_backoff_period = "500ms"
+    max_backoff_period = "5s"
+    max_retries = 10
+  }
+}

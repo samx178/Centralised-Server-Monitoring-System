@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  # Test Microservice 1: Auth Service
+  auth-service:
+    image: alpine:latest
+    container_name: test_auth_service
+    restart: always
+    labels:
+      logging: "true"
+      application: "auth-service"
+      service: "authentication"
+      role: "backend"
+      environment: "production"
+    command: >
+      sh -c '
+        echo "Starting Auth Service microservice...";
+        while true; do
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [INFO] Auth Service started worker thread";
+          sleep 3;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [INFO] User login request succeeded for user_id=402";
+          sleep 4;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [WARN] JWT token expiring in 60 seconds";
+          sleep 5;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [ERROR] Authentication failed: invalid password hash";
+          sleep 6;
+        done
+      '
+
+  # Test Microservice 2: Payment Service
+  payment-service:
+    image: alpine:latest
+    container_name: test_payment_service
+    restart: always
+    labels:
+      logging: "true"
+      application: "payment-service"
+      service: "payments"
+      role: "backend"
+      environment: "production"
+    command: >
+      sh -c '
+        echo "Starting Payment Service microservice...";
+        while true; do
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [INFO] Payment gateway connection established";
+          sleep 2;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [INFO] Processed checkout order_id=98124 amount=149.99 USD";
+          sleep 5;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [WARN] Payment gateway latency elevated: 1250ms";
+          sleep 7;
+          echo "$(date -u +"%Y-%m-%d %H:%M:%S") [ERROR] Stripe API timeout on webhook charge.succeeded";
+          sleep 8;
+        done
+      '
